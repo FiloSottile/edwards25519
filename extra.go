@@ -138,104 +138,66 @@ func (s *Scalar) pow2k(k int) {
 //
 // If t is zero, Invert returns zero.
 func (s *Scalar) Invert(t *Scalar) *Scalar {
-	// Uses a hardcoded sliding window of width 4.
-	var table [8]Scalar
-	var tt Scalar
-	tt.Multiply(t, t)
-	table[0] = *t
-	for i := 0; i < 7; i++ {
-		table[i+1].Multiply(&table[i], &tt)
-	}
-	// Now table = [t**1, t**3, t**5, t**7, t**9, t**11, t**13, t**15]
-	// so t**k = t[k/2] for odd k
+	// Computes t**(l-2) with a fixed addition chain of 249 squarings and
+	// 26 multiplications (275 total, versus 287 for a width-4 sliding
+	// window). The chain is from https://github.com/verifyhash/curve25519-scalar-inv-275
+	// (doi:10.5281/zenodo.25033597). Exponents are noted in the comments.
 
-	// To compute the sliding window digits, use the following Sage script:
+	x := *t
+	var x8, x16, x32, x33, x65, x73, x130, x203, x333, x463, x479, x512, x1487, x1999 Scalar
 
-	// sage: import itertools
-	// sage: def sliding_window(w,k):
-	// ....:     digits = []
-	// ....:     while k > 0:
-	// ....:         if k % 2 == 1:
-	// ....:             kmod = k % (2**w)
-	// ....:             digits.append(kmod)
-	// ....:             k = k - kmod
-	// ....:         else:
-	// ....:             digits.append(0)
-	// ....:         k = k // 2
-	// ....:     return digits
+	x8.Multiply(&x, &x)           // 2
+	x8.pow2k(2)                   // 8
+	x16.Multiply(&x8, &x8)        // 16
+	x32.Multiply(&x16, &x16)      // 32
+	x33.Multiply(&x32, &x)        // 33
+	x65.Multiply(&x32, &x33)      // 65
+	x130.Multiply(&x65, &x65)     // 130
+	x73.Multiply(&x65, &x8)       // 73
+	x203.Multiply(&x73, &x130)    // 203
+	x333.Multiply(&x130, &x203)   // 333
+	x463.Multiply(&x130, &x333)   // 463
+	x479.Multiply(&x16, &x463)    // 479
+	x512.Multiply(&x33, &x479)    // 512
+	s.Multiply(&x512, &x512)      // 1024
+	x1487.Multiply(s, &x463)      // 1487
+	x1999.Multiply(&x512, &x1487) // 1999
 
-	// Now we can compute s roughly as follows:
-
-	// sage: s = 1
-	// sage: for coeff in reversed(sliding_window(4,l-2)):
-	// ....:     s = s*s
-	// ....:     if coeff > 0 :
-	// ....:         s = s*t**coeff
-
-	// This works on one bit at a time, with many runs of zeros.
-	// The digits can be collapsed into [(count, coeff)] as follows:
-
-	// sage: [(len(list(group)),d) for d,group in itertools.groupby(sliding_window(4,l-2))]
-
-	// Entries of the form (k, 0) turn into pow2k(k)
-	// Entries of the form (1, coeff) turn into a squaring and then a table lookup.
-	// We can fold the squaring into the previous pow2k(k) as pow2k(k+1).
-
-	*s = table[1/2]
-	s.pow2k(127 + 1)
-	s.Multiply(s, &table[1/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[9/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[11/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[13/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[15/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[7/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[15/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[5/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[1/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[15/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[15/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[7/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[3/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[11/2])
-	s.pow2k(5 + 1)
-	s.Multiply(s, &table[11/2])
-	s.pow2k(9 + 1)
-	s.Multiply(s, &table[9/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[3/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[3/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[3/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[9/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[7/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[3/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[13/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[7/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[9/2])
-	s.pow2k(3 + 1)
-	s.Multiply(s, &table[15/2])
-	s.pow2k(4 + 1)
-	s.Multiply(s, &table[11/2])
+	// s = x**(2**10) here. Raise to 2**127, then append the remaining
+	// 125 bits of l-2 as (shift, multiply) steps.
+	s.pow2k(117) // 2**127
+	s.pow2k(9)
+	s.Multiply(s, &x333)
+	s.pow2k(9)
+	s.Multiply(s, &x479)
+	s.pow2k(11)
+	s.Multiply(s, &x463)
+	s.pow2k(7)
+	s.Multiply(s, &x1999)
+	s.pow2k(5)
+	s.Multiply(s, &x33)
+	s.pow2k(5)
+	s.Multiply(s, &x1487)
+	s.pow2k(4)
+	s.Multiply(s, &x)
+	s.pow2k(7)
+	s.Multiply(s, &x333)
+	s.pow2k(9)
+	s.Multiply(s, &x203)
+	s.pow2k(13)
+	s.Multiply(s, &x73)
+	s.pow2k(7)
+	s.Multiply(s, &x65)
+	s.pow2k(6)
+	s.Multiply(s, &x333)
+	s.pow2k(13)
+	s.Multiply(s, &x1487)
+	s.pow2k(12)
+	s.Multiply(s, &x1487)
+	s.pow2k(3)
+	s.Multiply(s, &x33)
+	s.pow2k(5)
+	s.Multiply(s, &x203)
 
 	return s
 }

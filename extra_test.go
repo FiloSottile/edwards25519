@@ -127,6 +127,12 @@ func TestScalarInvert(t *testing.T) {
 	if xx := NewScalar().Invert(zero); xx.Equal(zero) != 1 {
 		t.Errorf("inverting zero did not return zero")
 	}
+
+	for _, x := range []*Scalar{scOne, scMinusOne} {
+		if xx := NewScalar().Invert(x); xx.Equal(x) != 1 {
+			t.Errorf("inverting %x did not return itself", x.Bytes())
+		}
+	}
 }
 
 func TestMultiScalarMultMatchesBaseMult(t *testing.T) {
